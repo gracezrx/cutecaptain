@@ -60,6 +60,10 @@ export function creditShortfall(err: LlmError): {affordable: number | null} | nu
     return {affordable: n ? Number(n[1]) : null};
 }
 
+export function rejectsTemperature(err: LlmError): boolean {
+    return err.status === 400 && /temperature/i.test(err.message);
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) {
         return Promise.resolve();
@@ -182,7 +186,7 @@ export class Router {
                     const ask = this.affordable(route.providerId, routeTokens);
                     try {
                         const res = await this.withSlot(route.providerId, req.signal, () => chatCompletion(
-                            {baseUrl: route.baseUrl, apiKey: route.apiKey, model: route.upstream, headers: route.headers},
+                            {baseUrl: route.baseUrl, apiKey: route.apiKey, model: route.upstream, headers: route.headers, omitTemperature: this.noTemperature.has(key)},
                             {...req, messages, maxTokens: ask, tools: model.tools ? req.tools : undefined},
                         ));
                         const cost = costUsd(model, res.tokensIn, res.tokensOut);
@@ -198,6 +202,14 @@ export class Router {
                         await this.record(req, model.id, route.providerId, 0, 0, 0, Date.now() - started, false, err.message.slice(0, 500));
                         req.onText?.(''); // the next attempt starts its text over
 
+                        // Some models refuse a temperature (Anthropic: "`temperature` is
+                        // deprecated for this model"); ask again without one.
+                        if (rejectsTemperature(err) && !this.noTemperature.has(key)) {
+                            log.info({model: model.id, provider: route.providerId}, 'model rejects temperature; retrying without it');
+                            this.noTemperature.add(key);
+                            attempt--;
+                            continue;
+                        }
                         // Rate limited: wait a moment and try the same route again.
                         if (err.status === 429 && attempt < 3) {
                             log.info({model: model.id, provider: route.providerId, attempt}, 'rate limited; retrying shortly');
@@ -241,6 +253,9 @@ export class Router {
         }
         throw new LlmError(`Every model we tried failed. Last error: ${(lastError as Error)?.message ?? 'unknown'}`, 0, true);
     }
+
+    // Routes whose model refused a temperature parameter.
+    private noTemperature = new Set<string>();
 
     // What a provider said the account can afford, remembered for a while so
     // other calls don't hit the same refusal first.

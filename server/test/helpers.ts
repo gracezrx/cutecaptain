@@ -139,7 +139,7 @@ export async function socket(base: string, token: string, extra: {connectionId?:
 // ------------------------------------------------------------ fake model provider
 
 export type Scripted = {text?: string; toolCalls?: {name: string; args: Record<string, unknown>}[]; status?: number; delayMs?: number; errorMessage?: string};
-export type FakeRequest = {model: string; messages: {role: string; content: unknown; tool_calls?: unknown}[]; tools?: {function: {name: string}}[]; stream?: boolean; auth?: string; max_tokens?: number};
+export type FakeRequest = {model: string; messages: {role: string; content: unknown; tool_calls?: unknown}[]; tools?: {function: {name: string}}[]; stream?: boolean; auth?: string; max_tokens?: number; temperature?: number};
 
 export async function fakeProvider(script: (req: FakeRequest) => Scripted): Promise<{url: string; requests: FakeRequest[]; close: () => Promise<void>}> {
     const requests: FakeRequest[] = [];

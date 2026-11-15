@@ -193,3 +193,39 @@ describe('model routing and agent runs (scripted providers)', () => {
         assert.equal(ok.status, 'succeeded');
     });
 });
+
+describe('a provider that rejects temperature for a model', () => {
+    let s: TestServer;
+    let strict: Awaited<ReturnType<typeof fakeProvider>>;
+
+    before(async () => {
+        strict = await fakeProvider((req) => (req.temperature !== undefined
+            ? {status: 400, errorMessage: '`temperature` is deprecated for this model.'}
+            : {text: `answer from ${req.model}`}));
+        process.env.TEST_STRICT_KEY = 'strict-key';
+        const catalog = new Catalog({
+            providers: {strict: {label: 'Strict', baseUrl: strict.url, apiKeyEnv: 'TEST_STRICT_KEY'}},
+            models: ['easy', 'balanced', 'hard'].map((tier) => model(`strict-${tier}`, tier as 'easy', 100, [['strict', `strict-${tier}-upstream`]])),
+        });
+        s = await startServer({catalog});
+    });
+    after(async () => {
+        await s.stop();
+        await strict.close();
+    });
+
+    it('still answers @captain, and stops sending temperature to that route', async () => {
+        const owner = await signup(s.base, {name: 'Ada', workspaceName: 'Strict'});
+        const [{id: wsId}] = await owner.api.get('/workspaces');
+        const generalId = (await owner.api.get(`/workspaces/${wsId}/channels`)).channels[0].id;
+        for (const message of ['@captain what can you do here?', '@captain and again?']) {
+            const p = await owner.api.post(`/channels/${generalId}/posts`, {message});
+            const run: Run = await waitFor(async () => ((await owner.api.get(`/channels/${generalId}/runs`)) as Run[]).find((r) => r.rootPostId === p.id && ['succeeded', 'failed'].includes(r.status)), 20_000, 'run');
+            const thread: Post[] = await owner.api.get(`/posts/${p.id}/thread`);
+            assert.equal(run.status, 'succeeded', thread.at(-1)!.message);
+            assert.match(thread.at(-1)!.message, /answer from strict-/);
+        }
+        const rejected = strict.requests.filter((r) => r.temperature !== undefined).map((r) => r.model);
+        assert.equal(new Set(rejected).size, rejected.length, 'each route is sent temperature at most once');
+    });
+});

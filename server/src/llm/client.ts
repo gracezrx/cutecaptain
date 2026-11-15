@@ -6,7 +6,7 @@ import {config} from '../config.js';
 
 import {type CallOptions, type CallResult, LlmError, type ToolCall} from './types.js';
 
-export type Endpoint = {baseUrl: string; apiKey: string; model: string; headers?: Record<string, string>};
+export type Endpoint = {baseUrl: string; apiKey: string; model: string; headers?: Record<string, string>; omitTemperature?: boolean};
 
 // Rough token estimate when a provider doesn't report usage (~4 characters per token).
 export function estimateTokens(value: unknown): number {
@@ -20,7 +20,7 @@ export async function chatCompletion(ep: Endpoint, opts: CallOptions): Promise<C
         messages: opts.messages,
         stream: true,
         stream_options: {include_usage: true},
-        temperature: opts.temperature ?? 0.4,
+        ...(ep.omitTemperature ? {} : {temperature: opts.temperature ?? 0.4}),
         ...(opts.maxTokens ? {max_tokens: opts.maxTokens} : {}),
         ...(opts.tools?.length ? {tools: opts.tools, tool_choice: 'auto'} : {}),
         ...(opts.json ? {response_format: {type: 'json_object'}} : {}),
